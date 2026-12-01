@@ -1311,13 +1311,15 @@ const res = []; const ok = (n, c, e) => (!ONLY || ONLY.test(n)) && res.push((c ?
       ok("ext.d/frigate snap: the body is piped through a cap into a temp outside $PUB, none left behind", fs.readdirSync(sd).every(n => !/^\.snap\./.test(n)) && ls().split(",").every(n => !/\.t$/.test(n)), fs.readdirSync(sd).join());
       ok("ext.d/frigate snap: .cams.<ID> lists the cameras (number name) for bin/snap, no cookie file without a login", sf(".cams.fg-1") === "1 front\n2 garage\n" && sf(".ck.fg-1") === null && !fs.readdirSync(sd).some(n => /^\.cams\..*\.t$/.test(n)), fs.readdirSync(sd).join());
       // temps of killed downloads of this instance go in the minute run; another instance's (also fg-1-2, whose name starts like this one's) stay
-      for (const n of [".snap.fg-1-3.4242", ".snap.fg-1-2-3.4242", ".snap.fg-2-1.4242"]) fs.writeFileSync(path.join(sd, n), "j");
+      const deadPid = 2147483647;
+      const otherTemps = [".snap.fg-1-2-3." + deadPid, ".snap.fg-2-1." + deadPid];
+      for (const n of [".snap.fg-1-3." + deadPid].concat(otherTemps)) fs.writeFileSync(path.join(sd, n), "j");
       fs1("http://frigate.test:5000/snap");
-      ok("ext.d/frigate snap: stale download temps of this instance are removed, other instances' stay", fs.readdirSync(sd).filter(n => /^\.snap\./.test(n)).sort().join() === ".snap.fg-1-2-3.4242,.snap.fg-2-1.4242", fs.readdirSync(sd).join());
-      for (const n of [".snap.fg-1-2-3.4242", ".snap.fg-2-1.4242"]) fs.rmSync(path.join(sd, n));
+      ok("ext.d/frigate snap: stale download temps of this instance are removed, other instances' stay", fs.readdirSync(sd).filter(n => /^\.snap\./.test(n)).sort().join() === otherTemps.join(), fs.readdirSync(sd).join());
+      for (const n of otherTemps) fs.rmSync(path.join(sd, n));
       // a temp of a live process (the bin/snap loop is downloading into it) stays, the same instance's dead one goes
       const livetmp = ".snap.fg-1-4." + process.pid;
-      for (const n of [livetmp, ".snap.fg-1-4.4242"]) fs.writeFileSync(path.join(sd, n), "j");
+      for (const n of [livetmp, ".snap.fg-1-4." + deadPid]) fs.writeFileSync(path.join(sd, n), "j");
       fs1("http://frigate.test:5000/snap");
       ok("ext.d/frigate snap: the minute run keeps a download temp whose pid is alive", fs.readdirSync(sd).filter(n => /^\.snap\./.test(n)).join() === livetmp, fs.readdirSync(sd).join());
       fs.rmSync(path.join(sd, livetmp));
@@ -1893,6 +1895,18 @@ const res = []; const ok = (n, c, e) => (!ONLY || ONLY.test(n)) && res.push((c ?
           .replace("/tmp/keendash/awg-traffic", s + "/awg-traffic").replace("/tmp/keendash/awg-checks", s + "/awg-checks") });
       return { tun: o.split("\n").filter(l => /^(tun\||awg_up |awg_total |awg_nokey )/.test(l)).join("\n"), log: log(s) };
     };
+    const telemtUsers = JSON.stringify({ data: [
+      { username: 'Alice "QA"|team', max_unique_ips: 5, limits: { effective: { max_unique_ips: { value: 3 } } }, current_connections: 9, active_unique_ips: 2, active_unique_ips_list: ["192.0.2.1"], recent_unique_ips: 4, total_octets: 200 },
+      { username: "bob", max_unique_ips: 9, limits: { effective: { max_unique_ips: { value: null } } }, current_connections: 0, active_unique_ips: 0 },
+      { username: "pending", max_unique_ips: null, limits: { effective: null }, current_connections: 0, active_unique_ips: 0 },
+      { username: "legacy", current_connections: 1, recent_unique_ips: 3 }
+    ] });
+    const telemtRows = haveCc && collect("stats", "", "", {
+      edit: x => x.replace(/^(HAS_\w+)=0;.*$/gm, (_, name) => name + (name === "HAS_TELEMT" ? "=1" : "=0"))
+        .replace(/^  tget\(\).*$/m, () => "  tget() { case \"$1\" in /v1/stats/users) printf '%s' '" + telemtUsers + "';; esac; }")
+    }).split("\n").filter(l => /^(telemt_octets |u\|)/.test(l));
+    if (haveCc) ok("bin/stats: telemt active IPs and effective limits",
+      telemtRows.join("\n") === 'telemt_octets 200\nu|Alice "QA" team|9|2|200|3\nu|bob|0|0|0|0\nu|pending|0|0|0|\nu|legacy|1||0|', telemtRows.join(" / "));
     const tuns = "tun|Office-NL|1|0|0|5000|1793438717||||\ntun|Warp main|1|0|0|431836|2026-10-31T09:25:17Z||alive||\ntun|Home WG|0|0|0|0|0||||\ntun|mihomo|1|0|0|1234|||||\nawg_up 3\nawg_total 4";
     let a = awg('{\n  "port": 2222,\n  "authEnabled": false\n}\n');
     ok("bin/stats: tunnels from RCI", a.tun === tuns && a.log.filter(l => l.startsWith("rci ")).join() === "rci /show/interface " + TK, a.tun + " || " + a.log.join(" / "));
@@ -2046,7 +2060,7 @@ const res = []; const ok = (n, c, e) => (!ONLY || ONLY.test(n)) && res.push((c ?
 
     // keendashd status: stats/services output -> the card's JSON; broken numbers become 0/null, strings are escaped
     const sd = fs.mkdtempSync(path.join(os.tmpdir(), "kds-"));
-    fs.writeFileSync(path.join(sd, "stats"), ["tab|telemt", "tab|sys", "awg_nokey 1", "telemt_ok 1", "telemt_conn 12", "telemt_users x", 'u|alice "a"\\b|3|100|200', "px|home|freeturn-server|1|||",
+    fs.writeFileSync(path.join(sd, "stats"), ["tab|telemt", "tab|sys", "awg_nokey 1", "telemt_ok 1", "telemt_conn 12", "telemt_users x", 'u|alice "a"\\b|3|2|200|4', "u|bob|0|0|0|0", "u|legacy|1||0", "px|home|freeturn-server|1|||",
       "tun|wg1|1|10|20|30|2026-10-31T09:25:17Z|1793438777|alive|1|2026-10-31T09:25:17Z", "tun|old|0|0|0|0",
       "sys_load 007", "sys_temp", "disk|sda|Example \"HDD\" 4TB|1|38|12345|8|||0|Data \"1\"", "disk|sdb|Example SSD|0|||||12|1", "ts_running 1", "ts_online 1", "tss|Running|router|100.64.0.1|waw||0||", "tsp|pc|windows|1|1|1||0001-01-01T00:00:00Z|10|20|0|0|"].join("\n") + "\n");
     fs.writeFileSync(path.join(sd, "services"), "svc|cron|1|\nweb|lighttpd|8090|nfqws2\nndp|firc.r.example.net|127.0.0.1|666|1\n");
@@ -2066,7 +2080,7 @@ const res = []; const ok = (n, c, e) => (!ONLY || ONLY.test(n)) && res.push((c ?
       const eq = (a, b) => JSON.stringify(a) === JSON.stringify(b);
       ok("keendashd status: tabs, services, links", eq(s.tabs, ["telemt", "sys"]) && eq(s.svc, [["cron", 1, ""]]) && eq(s.web, [["lighttpd", 8090, "nfqws2"]]) && eq(s.ndp, [["firc.r.example.net", "127.0.0.1", 666, 1]]), JSON.stringify([s.tabs, s.svc, s.web, s.ndp]));
       ok("keendashd status: values, missing ones 0", s.telemt.ok === 1 && s.telemt.conn === 12 && s.telemt.users === 0 && s.sys.mem === 0 && s.awg.nokey === 1 && s.awg.up === 0, JSON.stringify(s.telemt) + JSON.stringify(s.awg));
-      ok("keendashd status: strings escaped", eq(s.telemt.list, [['alice "a"\\b', 3, 100, 200]]), JSON.stringify(s.telemt.list));
+      ok("keendashd status: telemt active IPs and limits", eq(s.telemt.list, [['alice "a"\\b', 3, 2, 200, 4], ["bob", 0, 0, 0, 0], ["legacy", 1, null, 0, null]]), JSON.stringify(s.telemt.list));
       ok("keendashd status: empty fields 0 / null", eq(s.awg.px, [["home", "freeturn-server", 1, 0, null, ""]]), JSON.stringify(s.awg.px));
       ok("keendashd status: awg health fields and old tunnel rows", eq(s.awg.tun, [
         ["wg1", 1, 10, 20, 30, "2026-10-31T09:25:17Z", 1793438777, "alive", 1, "2026-10-31T09:25:17Z"], ["old", 0, 0, 0, 0, "", null, "", null, ""]
@@ -2671,42 +2685,87 @@ const res = []; const ok = (n, c, e) => (!ONLY || ONLY.test(n)) && res.push((c ?
     return d.querySelector(".kd-page");
   };
   {
-    const list = [["online-low", 4, 10, 100], ["offline", 0, 5, 3000], ["online-high", 1, 2, 200], ["unknown", null, 7, 1000]];
-    const d = Object.assign({}, full, { telemt: Object.assign({}, full.telemt, { list, users: 2, cfg: 4 }) });
+    const list = [["online-low", 4, 10, 100, 12], ["offline", 0, 0, 3000, 0], ["online-high", 1, 2, 200], ["unknown", null, null, 1000, null]];
+    const version = "2.1.8<em>test</em>";
+    const d = Object.assign({}, full, { upd: { cur: version, new: "" }, telemt: Object.assign({}, full.telemt, { list, users: 2, cfg: 4 }) });
     const names = el => Array.from(el.querySelectorAll(".us-row .us-nm"), row => row.textContent).join();
+    const values = el => Array.from(el.querySelectorAll(".us-row .us-r"), row => row.textContent).join();
     const option = (el, id) => el.querySelector('button[data-telemt-opt="' + id + '"]');
     const pressed = (el, id) => option(el, id)?.getAttribute("aria-pressed");
     let saved;
     await run(d, async (w, m) => {
       const buttons = Array.from(m.querySelectorAll(".us-telemt-opts button"));
-      ok("telemt users: options are buttons beside the heading", buttons.map(b => b.textContent).join() === "По трафику,Сначала онлайн,Скрыть офлайн" &&
+      ok("telemt users: options are buttons beside the heading", buttons.map(b => b.textContent).join() === "По трафику,Сначала онлайн,Скрыть офлайн,IP" &&
         buttons.every(b => !b.draggable && b.type === "button") && buttons[0].parentElement.previousElementSibling.textContent === "Пользователи · 2 онлайн из 4", buttons.length);
-      if (buttons.length !== 3) return;
       const trafficOrder = "offline,unknown,online-high,online-low", onlineOrder = "online-high,online-low,offline,unknown";
       ok("telemt users: default sort uses total traffic and shows offline", names(m) === trafficOrder && pressed(m, "traffic") === "true" &&
         pressed(m, "online") === "false" && pressed(m, "offline") === "false", names(m));
+      const connections = values(m);
+      ok("telemt users: connections are the default display", pressed(m, "ip") === "false" && /4 подкл · 100 Б/.test(connections), connections);
+      option(m, "ip")?.click();
+      const ips = values(m);
+      ok("telemt users: IP counts and limits preserve traffic order", pressed(m, "ip") === "true" && names(m) === trafficOrder &&
+        ips === "0 / ∞ IP · 2.9 КБ,— / — IP · 1000 Б,2 / — IP · 200 Б,10 / 12 IP · 100 Б", ips);
       option(m, "online").click();
       ok("telemt users: online first and then total traffic", names(m) === onlineOrder && pressed(m, "online") === "true" && pressed(m, "traffic") === "false", names(m));
       option(m, "offline").click();
       ok("telemt users: hiding offline only removes rows with zero connections", names(m) === "online-high,online-low,unknown" &&
         pressed(m, "offline") === "true" && /2 онлайн из 4/.test(m.textContent), names(m));
       saved = Object.entries(w.localStorage).filter(([key]) => key.startsWith("ui.services.telemt."));
-      const p = (await openPage(w)).querySelector('[data-id="telemt"]');
+      const page = await openPage(w), p = page.querySelector('[data-id="telemt"]');
+      const header = page.querySelector(".kd-ph");
+      ok("services page: installed version is shown as escaped text", header.textContent.includes("Версия keendash: " + version) &&
+        !header.querySelector("em"), header.textContent);
       ok("telemt users: page opens with the card's preferences", pressed(p, "online") === "true" && pressed(p, "offline") === "true" && names(p) === names(m), names(p));
+      ok("telemt users: page inherits IP mode", pressed(p, "ip") === "true" && values(p) === values(m), values(p));
       option(p, "offline").click();
+      option(p, "ip")?.click();
       const traffic = option(p, "traffic");
       traffic.focus();
       traffic.click();
       await w.__servicesWidget.update();
       ok("telemt users: page changes sync with the card and survive a poll", names(p) === trafficOrder && names(m) === trafficOrder && pressed(m, "traffic") === "true" &&
         pressed(m, "offline") === "false" && traffic === w.document.activeElement && pressed(p, "traffic") === "true" && pressed(p, "offline") === "false", [names(p), names(m)]);
+      ok("telemt users: page can restore connections on both surfaces", pressed(p, "ip") === "false" && pressed(m, "ip") === "false" &&
+        values(p) === connections && values(m) === connections, values(p));
     }, undefined, URL0);
     await run(d, (w, m) => {
       ok("telemt users: saved preferences restore on reload", pressed(m, "online") === "true" && pressed(m, "offline") === "true" && names(m) === "online-high,online-low,unknown", names(m));
+      ok("telemt users: saved IP mode restores on reload", pressed(m, "ip") === "true" && values(m).startsWith("2 / — IP"), values(m));
     }, w => {
       (saved || []).forEach(([key, value]) => w.localStorage.setItem(key, value));
       return () => Promise.resolve({ ok: true, json: () => Promise.resolve(d) });
     });
+  }
+  {
+    const tunnel = (name, up, handshake, monitor) => [name, up, 0, 0, 0, handshake, null, monitor];
+    const tun = [
+      tunnel("Stale", 1, String(full.now - 181), "recovering"),
+      tunnel("Stale ISO", 1, new Date((full.now - 181) * 1000).toISOString(), "dead"),
+      tunnel("Boundary", 1, String(full.now - 180), "alive"),
+      tunnel("Inactive", 0, String(full.now - 200), "alive"),
+      tunnel("Unmonitored", 1, String(full.now - 200), ""),
+      tunnel("Never", 1, "0", "alive"),
+      tunnel("Unknown", 1, "", "alive"),
+      tunnel("Unknown negative", 1, "-1", "alive"),
+      tunnel("Future", 1, String(full.now + 1), "alive")
+    ];
+    await run(Object.assign({}, full, { awg: Object.assign({}, full.awg, { tun }) }), async (w, m) => {
+      m.querySelector('[data-tab="awg"]').click();
+      const stale = (el, cls) => Array.from(el.querySelectorAll(cls), node => [
+        node.parentElement.previousElementSibling.querySelector(".us-nm").textContent, node.textContent
+      ].join(": ")).join(", ");
+      const warnings = "Stale: Handshake: 3м назад, Stale ISO: Handshake: 3м назад, Inactive: Handshake: 3м назад, Unmonitored: Handshake: 3м назад";
+      const pulses = warnings.replace("Inactive: Handshake: 3м назад, ", "");
+      ok("awg stale handshake: known ages strictly over 180 seconds are highlighted", stale(m, ".us-awg-stale") === warnings, stale(m, ".us-awg-stale"));
+      ok("awg stale handshake: only active tunnels pulse regardless of monitor", stale(m, ".us-awg-pulse") === pulses, stale(m, ".us-awg-pulse"));
+      const p = (await openPage(w)).querySelector('[data-id="awg"]');
+      ok("awg stale handshake: same warning on the services page", stale(p, ".us-awg-stale") === warnings && stale(p, ".us-awg-pulse") === pulses, stale(p, ".us-awg-stale"));
+      const css = w.document.querySelector("style#us-style")?.textContent || "";
+      ok("awg stale handshake: red, bold and slow with reduced-motion override",
+        /\.us-awg-stale\{color:#ff6b6b;font-weight:700\}/.test(css) && /\.us-awg-pulse\{animation:us-awg-blink 3s/.test(css) &&
+        /@media \(prefers-reduced-motion:reduce\)\{\.us-awg-pulse\{animation:none\}/.test(css));
+    }, undefined, URL0);
   }
   // frigate frames on the page: the same error listener hides a failed one
   {

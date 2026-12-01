@@ -42,19 +42,31 @@ if [ $HAS_TELEMT = 1 ]; then
   tot=$(printf '%s' "$rt" | grep -o '"totals":{[^}]*}')
   sm=$(tget /v1/stats/summary)
   users=$(tget /v1/stats/users)
-  oct=$(printf '%s' "$users" | grep -o '"total_octets":[0-9]*' | cut -d: -f2 | awk '{s+=$1} END{printf "%.0f", s}')
   echo "telemt_ok $([ -n "$sm" ] && echo 1 || echo 0)"
   echo "telemt_conn $(num current_connections "$tot" | d0)"
   echo "telemt_users $(num active_users "$tot" | d0)"
   echo "telemt_cfg $(num configured_users "$sm" | d0)"
   echo "telemt_up $(num uptime_seconds "$sm" | d0)"
   echo "telemt_bad $(num connections_bad_total "$sm" | d0)"
-  echo "telemt_octets ${oct:-0}"
-  printf '%s' "$users" | grep -o '"username":"[^"]*"\|"current_connections":[0-9]*\|"recent_unique_ips":[0-9]*\|"total_octets":[0-9]*' | awk -F: '
-    function out(){ if(n) printf "u|%s|%s|%s|%.0f\n", name, c, i, o }
-    /^"username"/{ out(); n=1; name=$2; gsub(/"/,"",name); c=i=o=0; next }
-    /current_connections/{c=$2} /recent_unique_ips/{i=$2} /total_octets/{o=$2}
-    END{ out() }'
+  printf '%s' "$users" | "${0%/*}/keendashd" json | awk -F'\t' '
+    $1 ~ /^data\.[0-9]+\./ {
+      split($1, path, "."); id=path[2]; field=substr($1, length("data." id ".") + 1)
+      if (field == "username") { name[id]=$2; order[++n]=id }
+      if ($2 ~ /^[0-9]+$/) {
+        if (field == "current_connections") conn[id]=$2
+        if (field == "active_unique_ips") ips[id]=$2
+        if (field == "total_octets") { octets[id]=$2; total+=$2 }
+      }
+      if (field == "limits.effective.max_unique_ips.value" && ($2 == "null" || $2 ~ /^[0-9]+$/))
+        limit[id]=($2 == "null" ? 0 : $2)
+    }
+    END {
+      printf "telemt_octets %.0f\n", total
+      for (i=1; i<=n; i++) {
+        id=order[i]
+        printf "u|%s|%s|%s|%.0f|%s\n", name[id], (id in conn ? conn[id] : 0), ips[id], octets[id], limit[id]
+      }
+    }'
 fi
 
 # ---- tunnels: native WireGuard, awg-manager and other Entware opkgtun* ----

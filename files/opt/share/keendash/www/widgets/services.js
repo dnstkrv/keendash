@@ -14,6 +14,7 @@
   var KEY = "ui.services.pos", TABKEY = "ui.services.tab", SKIPKEY = "ui.services.skip", MTABKEY = "ui.services.media";
   var ORDKEY = "ui.services.order", MORDKEY = "ui.services.morder";
   var TELEMT_SORT_KEY = "ui.services.telemt.sort", TELEMT_OFFLINE_KEY = "ui.services.telemt.offline";
+  var TELEMT_IP_KEY = "ui.services.telemt.ip";
   var TITLE = "Сервисы", PTITLE = "Дашборд";
   var TABS = [["telemt", "telemt"], ["awg", "AWG"], ["firc", "firc"], ["nfqws", "nfqws"], ["hydra", "Hydra"], ["tailscale", "Tailscale"], ["ascn", "Antiscan"], ["sys", "Система"]];
   /* the group tabs (one per service group) go in front of this tab by default */
@@ -31,10 +32,11 @@
   try { tab = localStorage.getItem(TABKEY) || "telemt"; } catch (e) {}
   var mtab = "";
   try { mtab = localStorage.getItem(MTABKEY) || ""; } catch (e) {}
-  var telemtSort = "traffic", telemtOffline = true;
+  var telemtSort = "traffic", telemtOffline = true, telemtIp = false;
   try {
     if (localStorage.getItem(TELEMT_SORT_KEY) === "online") telemtSort = "online";
     telemtOffline = localStorage.getItem(TELEMT_OFFLINE_KEY) !== "0";
+    telemtIp = localStorage.getItem(TELEMT_IP_KEY) === "1";
   } catch (e) {}
 
   /* the user's tab order (tabs are dragged to reorder); tabs not in it yet go after the saved ones, in default order */
@@ -137,7 +139,7 @@
     h = '<div class="us-grid">' + blk("Подключения", t.ok ? t.conn : "—", s.telemt_conn || [], ACC) +
       blk("Трафик", t.ok ? fmtBytes(last(tr)) + "/с" : "—", tr, OK) + "</div>";
     if (!t.ok) return h + note('<span style="color:' + BAD + '">API telemt недоступен</span>');
-    /* [name, current connections, recent IPs, total octets] */
+    /* [name, current connections, active unique IPs, total octets, effective IP limit (0 = unlimited, null = unknown)] */
     var list = (t.list || []).filter(function (u) { return telemtOffline || u[1] !== 0; });
     list.sort(function (a, b) {
       return (telemtSort === "online" ? (b[1] > 0) - (a[1] > 0) : 0) || b[3] - a[3];
@@ -146,11 +148,17 @@
       return '<button type="button" class="us-telemt-opt" data-telemt-opt="' + id + '" aria-pressed="' + on + '">' + label + "</button>";
     }
     h += '<div class="us-telemt-head">' + sec("Пользователи · " + t.users + " онлайн из " + t.cfg) +
-      '<div class="us-telemt-opts" role="group" aria-label="Сортировка и фильтр пользователей">' +
+      '<div class="us-telemt-opts" role="group" aria-label="Отображение пользователей">' +
       option("traffic", "По трафику", telemtSort === "traffic") + option("online", "Сначала онлайн", telemtSort === "online") +
-      option("offline", "Скрыть офлайн", !telemtOffline) + "</div></div>";
+      option("offline", "Скрыть офлайн", !telemtOffline) + option("ip", "IP", telemtIp) + "</div></div>";
     list.forEach(function (u) {
-      h += line(u[1] > 0 ? OK : OFF, esc(u[0]), (u[1] > 0 ? u[1] + " подкл · " : "") + fmtBytes(u[3]), u[1] === 0);
+      var metric = u[1] > 0 ? u[1] + " подкл · " : "";
+      if (telemtIp) {
+        var count = typeof u[2] === "number" && u[2] >= 0 ? u[2] : "—";
+        var limit = u[4] === 0 ? "∞" : typeof u[4] === "number" && u[4] > 0 ? u[4] : "—";
+        metric = count + " / " + limit + " IP · ";
+      }
+      h += line(u[1] > 0 ? OK : OFF, esc(u[0]), metric + fmtBytes(u[3]), u[1] === 0);
     });
     return h + note("Аптайм telemt: <b>" + fmtDur(t.up) + "</b> · неудачных подключений: <b>" + t.bad + "</b>");
   }
@@ -162,6 +170,9 @@
     } else if (id === "offline") {
       telemtOffline = !telemtOffline;
       try { localStorage.setItem(TELEMT_OFFLINE_KEY, telemtOffline ? "1" : "0"); } catch (x) {}
+    } else if (id === "ip") {
+      telemtIp = !telemtIp;
+      try { localStorage.setItem(TELEMT_IP_KEY, telemtIp ? "1" : "0"); } catch (x) {}
     } else return;
     render(); renderPage();
     return true;
@@ -175,10 +186,14 @@
     if (a.nokey) h += note('<span style="color:' + BAD + '">В awg-manager включён вход по паролю</span> · чтобы keendash видел туннели, сгенерируйте API-ключ в настройках awg-manager');
     (a.tun || []).forEach(function (x) {
       h += line(x[1] ? OK : OFF, esc(x[0]), x[1] ? "↓ " + fmtBytes(x[2]) + " · ↑ " + fmtBytes(x[3]) + " · " + fmtDur(x[4]) : "выключен", !x[1]);
-      var at = /^\d+$/.test(x[5]) ? +x[5] : Date.parse(x[5]) / 1000;
+      var at = /^-?\d+$/.test(x[5]) ? +x[5] : Date.parse(x[5]) / 1000;
       var hs = at === 0 ? "ещё не было" : awgAge(at, now), traffic = awgAge(x[6], now), details = [];
       var checked = awgAge(Date.parse(x[9]) / 1000, now);
-      if (hs) details.push("Handshake: " + hs);
+      if (hs) {
+        var label = "Handshake: " + hs;
+        if (at > 0 && now - at > 180) label = '<span class="us-awg-stale' + (x[1] ? " us-awg-pulse" : "") + '">' + label + "</span>";
+        details.push(label);
+      }
       if (traffic) details.push("Трафик: " + traffic);
       if (checked && (x[8] === 1 || x[8] === 0)) details.push("Проверка адреса: " + (x[8] ? "успешно, " : "сбой, ") + checked);
       else if (Object.prototype.hasOwnProperty.call(AWG_CHECK, x[7])) details.push("Проверка: " + AWG_CHECK[x[7]]);
@@ -810,6 +825,8 @@
       ".us-cams{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(260px,100%),1fr));gap:12px 16px;margin-top:12px}.us-cam{min-width:0}" +
       ".us-snap,.us-stream{display:block;width:100%;height:auto;border:0;border-radius:6px}iframe.us-stream{aspect-ratio:16/9}" +
       ".us-note{font-size:12px;opacity:.75}.us-note b{font-weight:600;opacity:1}.us-awg-detail{padding-left:14px}" +
+      ".us-awg-stale{color:" + BAD + ";font-weight:700}.us-awg-pulse{animation:us-awg-blink 3s ease-in-out infinite}" +
+      "@keyframes us-awg-blink{50%{opacity:.45}}@media (prefers-reduced-motion:reduce){.us-awg-pulse{animation:none}}" +
       ".us-upd{display:flex;flex-direction:column;gap:10px;padding:12px 14px;border-radius:8px;background:rgba(0,151,220,.1);font-size:13px}" +
       ".us-upd-t b{font-weight:600}.us-upd-b{display:flex;align-items:center;flex-wrap:wrap;gap:8px 16px}" +
       /* Keenetic primary button (.ndw-button--primary), a size smaller to fit the card */
@@ -1244,7 +1261,9 @@
     var main = page && page.parentNode, d = lastData;
     if (!main || busy()) return;
     var top = main.scrollTop;
-    var head = '<div class="kd-ph"><h1>' + PTITLE + '</h1><div class="kd-pb"><button type="button" class="kd-btn kd-ng"' + (d ? "" : " disabled") + '>Новая группа</button><button type="button" class="kd-btn kd-set"' + (d ? "" : " disabled") + ">Настройки</button></div></div>";
+    var version = d && d.upd && d.upd.cur;
+    var head = '<div class="kd-ph"><div><h1>' + PTITLE + '</h1>' + (version ? note("Версия keendash: " + esc(version)) : "") +
+      '</div><div class="kd-pb"><button type="button" class="kd-btn kd-ng"' + (d ? "" : " disabled") + '>Новая группа</button><button type="button" class="kd-btn kd-set"' + (d ? "" : " disabled") + ">Настройки</button></div></div>";
     if (!d) { pageSk = ""; liveDrop("p", {}); page.innerHTML = head; page.insertAdjacentHTML("beforeend", note(d === false ? NODATA : "загрузка…")); return; }
     var cf = d.cfg || {};
     if (pendingLay && cf.rev === pendingRev && cf.err) pageNote = "Не удалось сохранить раскладку: " + cf.err;

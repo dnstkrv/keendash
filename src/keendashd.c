@@ -301,7 +301,7 @@ static void status(buf *o) {
   bs(o, "],\"web\":["); rows(o, &V, "web", "sns");
   bs(o, "],\"ndp\":["); rows(o, &V, "ndp", "ssnn");
   bs(o, "],\"telemt\":{"); kv(o, &S, "ok=telemt_ok conn=telemt_conn users=telemt_users cfg=telemt_cfg up=telemt_up bad=telemt_bad");
-  bs(o, ",\"list\":["); rows(o, &S, "u", "snnn");
+  bs(o, ",\"list\":["); rows(o, &S, "u", "snNnN");
   bs(o, "]},\"awg\":{"); kv(o, &S, "up=awg_up total=awg_total nokey=awg_nokey");
   bs(o, ",\"tun\":["); rows(o, &S, "tun", "snnnnsNsNs");
   bs(o, "],\"px\":["); rows(o, &S, "px", "ssnnNs");
