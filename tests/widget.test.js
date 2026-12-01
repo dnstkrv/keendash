@@ -1898,7 +1898,8 @@ const res = []; const ok = (n, c, e) => (!ONLY || ONLY.test(n)) && res.push((c ?
     const telemtUsers = JSON.stringify({ data: [
       { username: 'Alice "QA"|team', max_unique_ips: 5, limits: { effective: { max_unique_ips: { value: 3 } } }, current_connections: 9, active_unique_ips: 2, active_unique_ips_list: ["192.0.2.1"], recent_unique_ips: 4, total_octets: 200 },
       { username: "bob", max_unique_ips: 9, limits: { effective: { max_unique_ips: { value: null } } }, current_connections: 0, active_unique_ips: 0 },
-      { username: "pending", max_unique_ips: null, limits: { effective: null }, current_connections: 0, active_unique_ips: 0 },
+      { username: "pending", max_unique_ips: 9, limits: { effective: null }, current_connections: 0, active_unique_ips: 0 },
+      { username: "legacy-limited", max_unique_ips: 6, current_connections: 2, active_unique_ips: 1 },
       { username: "legacy", current_connections: 1, recent_unique_ips: 3 }
     ] });
     const telemtRows = haveCc && collect("stats", "", "", {
@@ -1906,7 +1907,7 @@ const res = []; const ok = (n, c, e) => (!ONLY || ONLY.test(n)) && res.push((c ?
         .replace(/^  tget\(\).*$/m, () => "  tget() { case \"$1\" in /v1/stats/users) printf '%s' '" + telemtUsers + "';; esac; }")
     }).split("\n").filter(l => /^(telemt_octets |u\|)/.test(l));
     if (haveCc) ok("bin/stats: telemt active IPs and effective limits",
-      telemtRows.join("\n") === 'telemt_octets 200\nu|Alice "QA" team|9|2|200|3\nu|bob|0|0|0|0\nu|pending|0|0|0|\nu|legacy|1||0|', telemtRows.join(" / "));
+      telemtRows.join("\n") === 'telemt_octets 200\nu|Alice "QA" team|9|2|200|3\nu|bob|0|0|0|0\nu|pending|0|0|0|\nu|legacy-limited|2|1|0|6\nu|legacy|1||0|', telemtRows.join(" / "));
     const tuns = "tun|Office-NL|1|0|0|5000|1793438717||||\ntun|Warp main|1|0|0|431836|2026-10-31T09:25:17Z||alive||\ntun|Home WG|0|0|0|0|0||||\ntun|mihomo|1|0|0|1234|||||\nawg_up 3\nawg_total 4";
     let a = awg('{\n  "port": 2222,\n  "authEnabled": false\n}\n');
     ok("bin/stats: tunnels from RCI", a.tun === tuns && a.log.filter(l => l.startsWith("rci ")).join() === "rci /show/interface " + TK, a.tun + " || " + a.log.join(" / "));
