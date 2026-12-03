@@ -90,7 +90,7 @@
 
 ## Установка
 
-Узнайте архитектуру Entware (`opkg print-architecture`: `aarch64-3.10`, `mipsel-3.4` или `mips-3.4`), добавьте фид и установите пакет:
+Lобавьте фид и установите пакет:
 
 ```sh
 echo "src/gz keendash https://dnstkrv.github.io/keendash/$(opkg print-architecture | awk '$2 ~ /-/ {print $2; exit}')" > /opt/etc/opkg/keendash.conf
