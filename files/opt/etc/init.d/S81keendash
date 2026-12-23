@@ -1,7 +1,7 @@
 #!/bin/sh
 # keendash: dashboard card for the Keenetic web UI. One service that
 #  1) runs keendashd: the web server for the widgets (status JSON, CGI, widget scripts) on the LAN address,
-#     which also runs the periodic jobs (bin/tick) and keeps the status JSON in $PUB for the web UI over https
+#     which also runs the periodic jobs (bin/tick) and keeps the status JSON in $PUB for the web UI
 #     (it reads $PUB through its own /storage/ path, see bin/patch; reading $PUB/update there upgrades keendash), and
 #  2) bind-mounts the Keenetic index.html with the widget loader (bin/patch).
 # All settings: /opt/etc/keendash/keendash.conf

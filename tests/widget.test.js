@@ -38,6 +38,33 @@ function run(data, tests, fetchFn, pageUrl) {
 }
 const res = []; const ok = (n, c, e) => (!ONLY || ONLY.test(n)) && res.push((c ? "PASS " : "FAIL ") + n + (c ? "" : " -> " + e));
 (async () => {
+  if (!ONLY || ONLY.test("widgets loader")) {
+    const patch = fs.readFileSync(path.join(__dirname, "..", "files", "opt", "share", "keendash", "bin", "patch"), "utf8");
+    const loader = patch.match(/<script id="ui-widgets-loader">([^\n]+)<\/script>/)[1];
+    for (const origin of ["http://192.0.2.1", "https://r.example.net"]) {
+      const { window: w } = new JSDOM("", { url: origin + "/keendash", runScripts: "outside-only" });
+      const urls = [];
+      let retry, delay;
+      w.setTimeout = (fn, ms) => { retry = fn; delay = ms; };
+      w.fetch = url => {
+        urls.push(new URL(url, w.location.href).href);
+        return Promise.resolve(urls.length === 1 ? { status: 401 } : { json: () => Promise.resolve(["services.js"]) });
+      };
+      w.eval(loader);
+      await new Promise(setImmediate);
+      const waitsForLogin = delay === 5000 && !w.document.head.querySelector("script");
+      if (retry) retry();
+      await new Promise(setImmediate);
+      const script = w.document.head.querySelector("script");
+      const base = origin + "/storage/.keendash/";
+      ok("widgets loader: same-origin resources and auth retry on " + w.location.protocol,
+        waitsForLogin && urls.length === 2 && urls.every(url => url === base + "widgets.json") &&
+        script && script.src.split("?")[0] === base + "widgets/services.js" &&
+        w.__keendash.st === true && w.__keendash.p === "/keendash", urls.concat(script?.src).join(" "));
+      w.close();
+    }
+  }
+
   await run(full, (w, m) => {
     const click = t => m.querySelector('[data-tab="' + t + '"]').dispatchEvent(new w.Event("click", { bubbles: true }));
     ok("14 chips (lighttpd split in 2, nfqws2 UI moved to nfqws2)", m.querySelectorAll(".us-body > .us-chips:first-child .us-chip").length === 14, m.querySelectorAll(".us-body > .us-chips:first-child .us-chip").length);

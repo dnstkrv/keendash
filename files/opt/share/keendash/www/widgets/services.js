@@ -7,7 +7,7 @@
 
   /* base URL of keendash's web server; the loader injected by keendash sets window.__keendash.base */
   var BASE = (window.__keendash && window.__keendash.base) || ("http://" + location.hostname + ":8189/");
-  /* over https the loader points BASE at the web UI's /storage/: keendashd keeps status.json there, rebuilt only
+  /* the loader points BASE at the web UI's /storage/: keendashd keeps status.json there, rebuilt only
    * while it is read; nothing can be POSTed there, the update button reads keendash's "update" file instead */
   var ST = !!(window.__keendash && window.__keendash.st);
   var API = BASE + (ST ? "status.json" : "cgi-bin/status.cgi");
